@@ -90,5 +90,39 @@ def distribution_prix_par_ville(departement: str, carburant: str) -> str:
     )
 
 
+def compter_indisponibilites(stations) -> dict[str, int]:
+    compte = Counter(dict.fromkeys(CARBURANTS, 0))
+    for station in stations:
+        compte.update(json.loads(station["carburants_indisponibles_detail"] or "{}").keys())
+    return {carburant: compte[carburant] for carburant in CARBURANTS}
+
+
+@mcp.tool()
+def carburants_plus_indisponibles() -> str:
+    """Prépare le graphique des carburants les plus signalés comme indisponibles, tous départements confondus. Renvoie un texte JSON avec les nombres de stations par carburant."""
+    return json.dumps({"stations_signalant_une_indisponibilite": compter_indisponibilites(lire_stations())})
+
+
+@mcp.tool()
+def make_dashboard() -> str:
+    """Prépare le tableau de bord des carburants avec deux graphiques, disponibilité par département et indisponibilités signalées. Renvoie les données en texte JSON."""
+    stations = list(lire_stations())
+    effectifs = {}
+    for station in stations:
+        if station["Carburants disponibles"]:
+            compte = effectifs.setdefault(station["Département"], Counter())
+            compte.update(set(station["Carburants disponibles"].split(",")))
+
+    premiers = Counter(dict.fromkeys(CARBURANTS, 0))
+    for compte in effectifs.values():
+        maximum = max(compte.values())
+        premiers.update(carburant for carburant in CARBURANTS if compte[carburant] == maximum)
+
+    return json.dumps({
+        "departements_ou_le_carburant_arrive_en_tete": dict(premiers),
+        "stations_signalant_une_indisponibilite": compter_indisponibilites(stations),
+    })
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")
