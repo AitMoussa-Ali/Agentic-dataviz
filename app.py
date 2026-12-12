@@ -11,6 +11,8 @@ TOOL_LABELS = {
     "carburant_plus_disponible": "Chercher le carburant le plus disponible",
     "carburant_moins_disponible": "Chercher le carburant le moins disponible",
     "distribution_prix_par_ville": "Relever les prix par ville",
+    "make_dashboard": "Préparer le tableau de bord des carburants",
+    "carburants_plus_indisponibles": "Compter les indisponibilités par carburant",
 }
 
 
@@ -23,7 +25,7 @@ def afficher_reponse(resultat):
     st.markdown(resultat["reponse"])
     for chemin in resultat.get("visualisations", []):
         if re.fullmatch(r"/visualisations/[0-9a-f-]{36}", chemin):
-            st.iframe(f"{API_URL}{chemin}", height=640, alt="Graphique interactif des prix")
+            st.iframe(f"{API_URL}{chemin}", height=640, alt="Graphique interactif des carburants")
 
 
 def interroger(question, progression):
@@ -86,13 +88,17 @@ st.set_page_config(page_title="Assistant carburants", page_icon="⛽", layout="w
 if "thread_id" not in st.session_state:
     nouvelle_conversation()
 
+question_exemple = None
 with st.sidebar:
     st.button("Nouvelle conversation", icon=":material/add:", on_click=nouvelle_conversation)
     st.caption("Le contexte est conservé pendant cette conversation.")
+    if st.button("Générer le tableau de bord", width="stretch"):
+        question_exemple = "Génère un tableau de bord des carburants."
+    if st.button("Carburants les plus indisponibles", width="stretch"):
+        question_exemple = "Quels carburants sont les plus indisponibles dans les départements ?"
 
 st.title("Assistant carburants")
 st.caption("Explore les disponibilités et les prix relevés par station.")
-question_exemple = None
 
 if not st.session_state.messages:
     exemples = (
