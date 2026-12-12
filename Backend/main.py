@@ -17,11 +17,14 @@ from langchain_ollama import ChatOllama
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import create_react_agent
+from plotly.subplots import make_subplots
 from pydantic import BaseModel, Field
 
 RACINE = Path(__file__).resolve().parents[1]
 ASSETS = RACINE / "assets"
-OUTIL_GRAPHIQUE = "distribution_prix_par_ville"
+OUTILS_GRAPHIQUES = {
+    "distribution_prix_par_ville", "carburants_plus_indisponibles", "make_dashboard",
+}
 LOG = logging.getLogger(__name__)
 
 PROMPT = (
@@ -31,7 +34,11 @@ PROMPT = (
     "passe Tous les départements. Explique simplement toute erreur de l'outil."
 )
 PROMPT_VIZ = (
-    PROMPT + " Pour une visualisation, appelle distribution_prix_par_ville avec le département "
+    PROMPT + " Pour un dashboard ou tableau de bord, appelle make_dashboard. "
+    "Dans le dashboard, le classement de disponibilité compte des départements, "
+    "et les indisponibilités comptent des stations. "
+    "Pour les carburants les plus indisponibles, appelle carburants_plus_indisponibles. "
+    "Pour un graphique des prix, appelle distribution_prix_par_ville avec le département "
     "et le carburant. Si la question demande d'abord quel carburant est le plus ou le moins "
     "disponible, appelle l'outil de classement en premier, puis utilise le nom exact trouvé "
     "dans l'appel de visualisation. Si nécessaire, utilise le contexte de la conversation. "
@@ -43,7 +50,8 @@ PROMPT_VIZ = (
 def choisir_specialiste(etat: MessagesState) -> str:
     question = etat["messages"][-1].content
     demande_visuelle = re.search(
-        r"graph|visual|distribut|histogram|(?:trace|dessine|plot|courbe|figure)\b",
+        r"graph|visual|distribut|histogram|indisponib|dashboard|tableau de bord|"
+        r"(?:trace|dessine|plot|courbe|figure)\b",
         question, re.IGNORECASE,
     )
     return "visualisation" if demande_visuelle else "analyse"
@@ -66,7 +74,7 @@ async def construire_agent():
     })
     outils = await client.get_tools()
     analyse = [outil for outil in outils if outil.name.startswith("carburant_")]
-    outils_visuels = [*analyse, *(outil for outil in outils if outil.name == OUTIL_GRAPHIQUE)]
+    outils_visuels = [*analyse, *(outil for outil in outils if outil.name in OUTILS_GRAPHIQUES)]
     graphe = StateGraph(MessagesState)
     graphe.add_node("analyse", create_react_agent(modele, analyse, prompt=PROMPT))
     graphe.add_node("visualisation", create_react_agent(modele, outils_visuels, prompt=PROMPT_VIZ))
@@ -85,7 +93,7 @@ def texte_message(message) -> str:
     )
 
 
-def creer_html(donnees: dict) -> str:
+def figure_prix(donnees: dict) -> go.Figure:
     points = donnees["points"]
     fig = go.Figure(go.Box(
         x=[point["prix"] for point in points],
@@ -103,6 +111,38 @@ def creer_html(donnees: dict) -> str:
         yaxis_title=None,
         height=max(450, 110 + 25 * len({point["ville"] for point in points})),
     )
+    return fig
+
+
+def figure_disponibilites(donnees: dict) -> go.Figure:
+    panneaux = []
+    if "departements_ou_le_carburant_arrive_en_tete" in donnees:
+        panneaux.append((
+            "Disponibilité en tête par département", "Nombre de départements", "#0E7490",
+            donnees["departements_ou_le_carburant_arrive_en_tete"],
+        ))
+    panneaux.append((
+        "Indisponibilités signalées", "Nombre de stations", "#9A3412",
+        donnees["stations_signalant_une_indisponibilite"],
+    ))
+    fig = make_subplots(rows=1, cols=len(panneaux), subplot_titles=[p[0] for p in panneaux])
+    for col, (_, axe, couleur, compte) in enumerate(panneaux, start=1):
+        carburants = sorted(compte, key=compte.get)
+        effectifs = [compte[carburant] for carburant in carburants]
+        fig.add_trace(go.Bar(
+            x=effectifs, y=carburants, orientation="h", marker_color=couleur,
+            text=effectifs, textposition="outside", cliponaxis=False,
+        ), row=1, col=col)
+        fig.update_xaxes(title_text=axe, range=[0, max(1, *effectifs) * 1.18], row=1, col=col)
+    fig.update_layout(
+        template="plotly_white", height=440, showlegend=False,
+        margin=dict(t=85, l=80, r=55, b=55),
+    )
+    return fig
+
+
+def creer_html(donnees: dict) -> str:
+    fig = figure_prix(donnees) if "points" in donnees else figure_disponibilites(donnees)
     ASSETS.mkdir(exist_ok=True)
     identifiant = uuid4()
     fig.write_html(ASSETS / f"mcp_{identifiant}.html", include_plotlyjs=True)
@@ -184,7 +224,7 @@ async def executer_conversation(demande: Question):
                 sortie.outils.append(message.name)
             if message.status == "error":
                 sortie.reponse = sortie.reponse or "Un outil MCP n'a pas pu terminer la demande."
-            elif message.name == OUTIL_GRAPHIQUE:
+            elif message.name in OUTILS_GRAPHIQUES:
                 donnees = json.loads(texte_message(message))
                 if "erreur" in donnees:
                     sortie.reponse = donnees["erreur"]
